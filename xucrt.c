@@ -11,6 +11,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1290,4 +1291,21 @@ int main(int argc, char **argv)
 
     printf("Converted %d descriptor(s), skipped %d. Output: %s\n\n", st.converted, st.skipped, outPath);
     return st.skipped ? 3 : 0;
+}
+
+__declspec(noreturn) void __cdecl xucrt_entry(void)
+{
+    int argc, i, rc = 1;
+    LPWSTR *wideArgv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    char **argv = NULL;
+
+    argv = (char **)malloc(((size_t)argc + 1) * sizeof(*argv));
+    for (i = 0; i < argc; i++) {
+        int size = WideCharToMultiByte(CP_ACP, 0, wideArgv[i], -1, NULL, 0, NULL, NULL);
+        argv[i] = (char *)malloc((size_t)size);
+        WideCharToMultiByte(CP_ACP, 0, wideArgv[i], -1, argv[i], size, NULL, NULL);
+    }
+    rc = main(argc, argv);
+    /* we leave allocated memory for the OS to clean up */
+    exit(rc);
 }
