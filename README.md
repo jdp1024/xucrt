@@ -4,7 +4,10 @@ I always prefer slim executables, and redundant runtime dependencies have always
 
 Microsoft introduced `ucrtbase` as the next-generation C runtime, then continued to split common
 runtime imports across `VCRUNTIME140.dll` and several API-set DLLs whose long names bring no any
-good. To make runtime imports point directly and consistently at `ucrtbase.dll`, I wrote `xucrt`.
+good.
+
+To make runtime imports point directly and consistently at `ucrtbase.dll`, I wrote `xucrt`,
+also to remove the `.dll` extension from imported DLL names.
 
 # xucrt
 
@@ -76,6 +79,8 @@ architecture and the host Windows directory layout.
 
 - Normal PE import descriptors
 - Delay-load import descriptors
+- Removes the trailing `.dll` extension from every normal and delay-load DLL name
+- Prints each DLL name before and after removing its `.dll` extension
 - Import hints for functions exported by UCRT
 - Bound import information invalidated by the rewrite
 - Duplicate UCRT DLL name strings and adjacent import descriptors when they can
@@ -91,8 +96,11 @@ limitations described below.
 - Ordinal imports cannot be mapped to UCRT and are skipped.
 - An entire descriptor is left unchanged if any of its named imports are missing
   from `ucrtbase.dll`.
-- Bound imports without an original thunk table are skipped.
-- VA-based legacy delay-import descriptors are skipped.
+- UCRT conversion skips bound imports without an original thunk table.
+- VA-based legacy delay-import descriptors are skipped for UCRT conversion, but
+  their DLL names still have the `.dll` extension removed.
+- Processing stops rather than changing a bound import name when it has no
+  original thunk table, since its bound IAT cannot be safely restored.
 - Authenticode-signed files are reported as having an invalidated signature
   after modification. You should re-sign any Authenticode-signed binary after patching.
 

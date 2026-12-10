@@ -299,7 +299,7 @@ static BOOL RenameDll(PeFile *pe, DWORD nameRva, const char *oldName)
 }
 
 /* Restores an IAT entry set from the INT (used when unbinding). */
-static void CopyThunks(PeFile *pe, DWORD srcRva, DWORD dstRva)
+static BOOL CopyThunks(PeFile *pe, DWORD srcRva, DWORD dstRva)
 {
     DWORD step = pe->is64 ? 8 : 4;
 
@@ -308,11 +308,11 @@ static void CopyThunks(PeFile *pe, DWORD srcRva, DWORD dstRva)
         BYTE *d = (BYTE *)RvaToPtr(pe, dstRva, step);
         ULONGLONG v = 0;
         if (!s || !d)
-            return;
+            return FALSE;
         memcpy(&v, s, step);
         memcpy(d, s, step);
         if (v == 0)
-            return;
+            return TRUE;
     }
 }
 
@@ -765,6 +765,118 @@ static BOOL PatchDelayImports(PeFile *pe, ExportTable *ucrt, Stats *st)
     return TRUE;
 }
 
+static BOOL HasDllExtension(const char *name)
+{
+    size_t len = strlen(name);
+
+    return len >= 4 && _stricmp(name + len - 4, ".dll") == 0;
+}
+
+static BOOL StripDllExtension(char *name)
+{
+    size_t len;
+
+    if (!HasDllExtension(name))
+        return FALSE;
+    len = strlen(name);
+    memset(name + len - 4, 0, 5);
+    return TRUE;
+}
+
+static BOOL StripImportDllExtensions(PeFile *pe, int *stripped)
+{
+    IMAGE_DATA_DIRECTORY *dd = DataDir(pe, IMAGE_DIRECTORY_ENTRY_IMPORT);
+    IMAGE_DATA_DIRECTORY *delay = DataDir(pe, IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT);
+    BOOL anyUnbound = FALSE;
+    DWORD rva;
+
+    *stripped = 0;
+    if (dd && dd->VirtualAddress) {
+        for (rva = dd->VirtualAddress;; rva += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+            IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)RvaToPtr(pe, rva, sizeof(*d));
+            char *name;
+
+            if (!d) {
+                fprintf(stderr, "error: corrupt import directory\n");
+                return FALSE;
+            }
+            if (d->Name == 0 && d->FirstThunk == 0)
+                break;
+            name = (char *)RvaToStr(pe, d->Name);
+            if (!name) {
+                fprintf(stderr, "error: corrupt import descriptor name\n");
+                return FALSE;
+            }
+            if (!HasDllExtension(name))
+                continue;
+            if (d->TimeDateStamp != 0) {
+                if (!d->OriginalFirstThunk) {
+                    fprintf(stderr, "error: %s: bound import without INT; cannot remove .dll extension\n",
+                            name);
+                    return FALSE;
+                }
+                if (!CopyThunks(pe, d->OriginalFirstThunk, d->FirstThunk)) {
+                    fprintf(stderr, "error: corrupt bound IAT for %s\n", name);
+                    return FALSE;
+                }
+                d->TimeDateStamp = 0;
+                d->ForwarderChain = 0;
+                anyUnbound = TRUE;
+            }
+            if (*stripped == 0)
+                printf("DLL names before and after removing .dll:\n");
+            printf("  %-40s -> ", name);
+            StripDllExtension(name);
+            printf("%s\n", name);
+            (*stripped)++;
+        }
+    }
+
+    if (delay && delay->VirtualAddress) {
+        for (rva = delay->VirtualAddress;; rva += sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+            IMAGE_DELAYLOAD_DESCRIPTOR *d = (IMAGE_DELAYLOAD_DESCRIPTOR *)RvaToPtr(pe, rva, sizeof(*d));
+            DWORD nameRva;
+            ULONGLONG imageBase;
+            char *name;
+
+            if (!d) {
+                fprintf(stderr, "error: corrupt delay import directory\n");
+                return FALSE;
+            }
+            if (d->DllNameRVA == 0)
+                break;
+            imageBase = pe->is64 ? pe->nt64->OptionalHeader.ImageBase : pe->nt32->OptionalHeader.ImageBase;
+            nameRva = d->Attributes.RvaBased ? d->DllNameRVA : (DWORD)(d->DllNameRVA - imageBase);
+            name = (char *)RvaToStr(pe, nameRva);
+            if (!name) {
+                fprintf(stderr, "error: corrupt delay import name\n");
+                return FALSE;
+            }
+            if (HasDllExtension(name)) {
+                if (*stripped == 0)
+                    printf("DLL names before and after removing .dll:\n");
+                printf("  %s -> ", name);
+                StripDllExtension(name);
+                printf("%s\n", name);
+                if (d->TimeDateStamp != 0)
+                    d->TimeDateStamp = 0;
+                (*stripped)++;
+            }
+        }
+    }
+
+    if (anyUnbound) {
+        IMAGE_DATA_DIRECTORY *bound = DataDir(pe, IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT);
+        if (bound && bound->VirtualAddress) {
+            bound->VirtualAddress = 0;
+            bound->Size = 0;
+        }
+    }
+    if (*stripped)
+        printf("Removed .dll extensions from %d import names.\n", *stripped);
+    return TRUE;
+}
+
 typedef struct Reloc {
     DWORD oldRva;
     DWORD newRva;
@@ -1202,7 +1314,7 @@ __forceinline static int xmain(int argc, char **argv)
     BYTE *data;
     DWORD size;
     Stats st = { 0, 0 };
-    int mergedAway = 0, dedupedNames = 0;
+    int mergedAway = 0, dedupedNames = 0, strippedExtensions = 0;
     DWORD compacted = 0;
     IMAGE_DATA_DIRECTORY *sec;
     DWORD *checksumField;
@@ -1250,6 +1362,8 @@ __forceinline static int xmain(int argc, char **argv)
 
     if (!PatchImports(&pe, &ucrt, &st) || !PatchDelayImports(&pe, &ucrt, &st))
         return 1;
+    if (!StripImportDllExtensions(&pe, &strippedExtensions))
+        return 1;
 
     /* Merge even when nothing was renamed, so files patched by older builds get merged too. */
     dedupedNames = DedupeNames(&pe);
@@ -1257,7 +1371,7 @@ __forceinline static int xmain(int argc, char **argv)
         return 1;
     compacted = CompactImports(&pe);
 
-    if (st.converted == 0 && mergedAway == 0 && dedupedNames == 0 && compacted == 0) {
+    if (st.converted == 0 && strippedExtensions == 0 && mergedAway == 0 && dedupedNames == 0 && compacted == 0) {
         printf("Nothing converted (%d descriptors skipped); file not modified.\n", st.skipped);
         return st.skipped ? 1 : 0;
     }
