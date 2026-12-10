@@ -1320,7 +1320,7 @@ __forceinline static int xmain(int argc, char **argv)
     DWORD *checksumField;
     int i;
 
-    printf("xucrt (c) 2026 jdp1024. All rights reserved.\n\n");
+    printf("xucrt by jdp1024\n\n");
 
     for (i = 1; i < argc; i++) {
         if ((_stricmp(argv[i], "/ucrt") == 0 || _stricmp(argv[i], "-ucrt") == 0) && i + 1 < argc)
