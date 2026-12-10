@@ -44,7 +44,7 @@ static BYTE *ReadWholeFile(const char *path, DWORD *outSize)
 {
     FILE *f;
     long sz;
-    BYTE *buf = NULL;
+    BYTE *buf;
     size_t got;
 
     f = fopen(path, "rb");
@@ -52,25 +52,10 @@ static BYTE *ReadWholeFile(const char *path, DWORD *outSize)
         fprintf(stderr, "error: cannot open '%s'\n", path);
         return NULL;
     }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        fprintf(stderr, "error: cannot determine size of '%s'\n", path);
-        fclose(f);
-        return NULL;
-    }
+    fseek(f, 0, SEEK_END);
     sz = ftell(f);
-    if (sz <= 0 || (unsigned long)sz > 0x7FFFFFFF) {
-        fprintf(stderr, "error: bad file size for '%s'\n", path);
-        fclose(f);
-        return NULL;
-    }
-    //rewind(f);
     fseek(f, 0, SEEK_SET);
     buf = (BYTE *)xucrt_malloc((size_t)sz);
-    if (!buf) {
-        fprintf(stderr, "error: out of memory reading '%s'\n", path);
-        fclose(f);
-        return NULL;
-    }
     got = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     if (got != (size_t)sz) {
@@ -93,8 +78,7 @@ static BOOL WriteWholeFile(const char *path, const BYTE *data, DWORD size)
         return FALSE;
     }
     written = fwrite(data, 1, size, f);
-    if (fclose(f) != 0)
-        written = 0;
+    fclose(f);
     if (written != size)
         fprintf(stderr, "error: cannot write '%s'\n", path);
     return written == size;
@@ -487,7 +471,7 @@ static int DedupeNames(PeFile *pe)
     if (canonical)
         blanked += SweepOrphanNames(pe, canonical);
     if (blanked)
-        printf("Shared one \"" NEW_DLL_NAME "\" name string; removed %d duplicate(s).\n", blanked);
+        printf("Shared one \"" NEW_DLL_NAME "\" name string; removed %d duplicates.\n", blanked);
     return blanked;
 }
 
@@ -537,7 +521,7 @@ static BOOL MergeImports(PeFile *pe, int *removedCount)
     descs = (IMAGE_IMPORT_DESCRIPTOR *)xucrt_malloc((n + 1) * sizeof(*descs));
     items = (MergeItem *)xucrt_malloc((n + 1) * sizeof(*items));
     removed = (BOOL *)calloc(n + 1, sizeof(*removed));
-    if (!table || !descs || !items || !removed)
+    if (!table || !descs)
         goto done;
     memcpy(descs, table, n * sizeof(*descs));
 
@@ -629,7 +613,7 @@ static BOOL MergeImports(PeFile *pe, int *removedCount)
     *removedCount = (int)(n - out);
 
     if (merged)
-        printf("Merged %d " NEW_DLL_NAME " descriptor(s) into %d.\n", merged, merged - (int)(n - out));
+        printf("Merged %d " NEW_DLL_NAME " descriptors into %d.\n", merged, merged - (int)(n - out));
     if (groups > 1) {
         printf("note: " NEW_DLL_NAME " still has %d descriptors because their IAT blocks are not adjacent.\n",
                groups);
@@ -651,7 +635,7 @@ static BOOL MergeImports(PeFile *pe, int *removedCount)
     ok = TRUE;
 
 done:
-    if (!ok && (!table || !descs || !items || !removed))
+    if (!ok && (!table || !descs))
         fprintf(stderr, "error: out of memory or corrupt import directory\n");
     free(descs);
     free(items);
@@ -1205,11 +1189,11 @@ static void Usage(void)
 {
     fprintf(stderr,
             "usage: xucrt <full path of exe> [output path] [/ucrt <ucrtbase.dll path>]\n"
-            "  Rewrites imports from VCRUNTIME140*.dll, and api-ms-win-crt-*.dll to ucrtbase.dll.\n"
-            "  Without an output path the input is patched in place without a backup.\n");
+            "  Rewrites imports from VCRUNTIME140* and api-ms-win-crt-* to ucrtbase.dll.\n"
+            "  Without an output path the input is patched in place.\n");
 }
 
-int main(int argc, char **argv)
+__forceinline static int xmain(int argc, char **argv)
 {
     const char *inPath = NULL, *outPath = NULL, *ucrtArg = NULL;
     char ucrtPath[MAX_PATH];
@@ -1274,7 +1258,7 @@ int main(int argc, char **argv)
     compacted = CompactImports(&pe);
 
     if (st.converted == 0 && mergedAway == 0 && dedupedNames == 0 && compacted == 0) {
-        printf("Nothing converted (%d descriptor(s) skipped); file not modified.\n", st.skipped);
+        printf("Nothing converted (%d descriptors skipped); file not modified.\n", st.skipped);
         return st.skipped ? 1 : 0;
     }
 
@@ -1291,7 +1275,7 @@ int main(int argc, char **argv)
     if (!WriteWholeFile(outPath, pe.data, pe.size))
         return 1;
 
-    printf("Converted %d descriptor(s), skipped %d. Output: %s\n\n", st.converted, st.skipped, outPath);
+    printf("Converted %d descriptors, skipped %d. Output: %s\n\n", st.converted, st.skipped, outPath);
     return st.skipped ? 3 : 0;
 }
 
@@ -1319,5 +1303,5 @@ __declspec(noreturn) void __cdecl xucrt_entry(void)
         WideCharToMultiByte(CP_ACP, 0, wideArgv[i], -1, argv[i], size, NULL, NULL);
     }
     /* we leave allocated memory (wideArgv, argv and argv[...]) for the OS to clean up */
-    exit(main(argc, argv));
+    exit(xmain(argc, argv));
 }
