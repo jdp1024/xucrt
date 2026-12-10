@@ -18,6 +18,8 @@
 
 #define NEW_DLL_NAME "ucrtbase"
 
+#define xucrt_malloc(x) realloc(NULL, (x))
+
 typedef struct PeFile {
     BYTE *data;
     DWORD size;
@@ -63,7 +65,7 @@ static BYTE *ReadWholeFile(const char *path, DWORD *outSize)
     }
     //rewind(f);
     fseek(f, 0, SEEK_SET);
-    buf = (BYTE *)malloc((size_t)sz);
+    buf = (BYTE *)xucrt_malloc((size_t)sz);
     if (!buf) {
         fprintf(stderr, "error: out of memory reading '%s'\n", path);
         fclose(f);
@@ -532,8 +534,8 @@ static BOOL MergeImports(PeFile *pe, int *removedCount)
             break;
     }
     table = (IMAGE_IMPORT_DESCRIPTOR *)RvaToPtr(pe, dd->VirtualAddress, (n + 1) * (DWORD)sizeof(*table));
-    descs = (IMAGE_IMPORT_DESCRIPTOR *)malloc((n + 1) * sizeof(*descs));
-    items = (MergeItem *)malloc((n + 1) * sizeof(*items));
+    descs = (IMAGE_IMPORT_DESCRIPTOR *)xucrt_malloc((n + 1) * sizeof(*descs));
+    items = (MergeItem *)xucrt_malloc((n + 1) * sizeof(*items));
     removed = (BOOL *)calloc(n + 1, sizeof(*removed));
     if (!table || !descs || !items || !removed)
         goto done;
@@ -1293,19 +1295,29 @@ int main(int argc, char **argv)
     return st.skipped ? 3 : 0;
 }
 
+#pragma comment(linker, "/entry:xucrt_entry")
+#ifdef _DEBUG
+#pragma comment(lib, "vcruntimed")
+#pragma comment(lib, "ucrtd")
+#else
+#pragma comment(lib, "vcruntime")
+#pragma comment(lib, "ucrt")
+#endif
+#pragma comment(lib, "kernel32")
+#pragma comment(lib, "shell32")
+
 __declspec(noreturn) void __cdecl xucrt_entry(void)
 {
-    int argc, i, rc = 1;
+    int argc, i;
     LPWSTR *wideArgv = CommandLineToArgvW(GetCommandLineW(), &argc);
     char **argv = NULL;
 
-    argv = (char **)malloc(((size_t)argc + 1) * sizeof(*argv));
+    argv = (char **)xucrt_malloc(((size_t)argc + 1) * sizeof(*argv));
     for (i = 0; i < argc; i++) {
         int size = WideCharToMultiByte(CP_ACP, 0, wideArgv[i], -1, NULL, 0, NULL, NULL);
-        argv[i] = (char *)malloc((size_t)size);
+        argv[i] = (char *)xucrt_malloc((size_t)size);
         WideCharToMultiByte(CP_ACP, 0, wideArgv[i], -1, argv[i], size, NULL, NULL);
     }
-    rc = main(argc, argv);
-    /* we leave allocated memory for the OS to clean up */
-    exit(rc);
+    /* we leave allocated memory (wideArgv, argv and argv[...]) for the OS to clean up */
+    exit(main(argc, argv));
 }

@@ -4,10 +4,8 @@ setlocal
 
 set "ARCH=%~1"
 set "CFLAGS=/Zo- /Zc:inline,tlsGuards- /nologo /std:c17 /W3 /MD /DNDEBUG /EHs-c- /O1 /GR- /Gw /Gy /Oy /GL /GF /GS- /Ob1 /Oi /volatileMetadata- /UUNICODE /U_UNICODE /D_CRT_SECURE_NO_WARNINGS"
-set "CRTLIBS=ucrt.lib vcruntime.lib"
 if /i "%~2"=="debug" (
-    set "CFLAGS=/nologo /W4 /Od /Zi /MDd /GS- /UUNICODE /U_UNICODE /D_CRT_SECURE_NO_WARNINGS"
-    set "CRTLIBS=ucrtd.lib vcruntimed.lib"
+    set "CFLAGS=/nologo /W4 /Od /Zi /MDd /UUNICODE /U_UNICODE /D_CRT_SECURE_NO_WARNINGS"
 )
 
 rem Reuse an already configured developer prompt when no architecture is requested.
@@ -45,7 +43,7 @@ if errorlevel 1 (
 
 :build
 pushd "%~dp0"
-cl %CFLAGS% xucrt.c /Fe:xucrt.exe /link kernel32.lib shell32.lib %CRTLIBS% /ENTRY:xucrt_entry /LTCG /FIXED /stub:stub.bin /merge:.rdata=.text /DYNAMICBASE:NO /SUBSYSTEM:CONSOLE /nocoffgrpinfo /EMITVOLATILEMETADATA:NO /emittoolversioninfo:no
+cl %CFLAGS% xucrt.c /Fe:xucrt.exe /link kernel32.lib shell32.lib /LTCG /FIXED /stub:stub.bin /merge:.rdata=.text /DYNAMICBASE:NO /SUBSYSTEM:CONSOLE /nocoffgrpinfo /EMITVOLATILEMETADATA:NO /emittoolversioninfo:no
 set "RC=%ERRORLEVEL%"
 if exist xucrt.obj del xucrt.obj
 popd
